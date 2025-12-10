@@ -252,7 +252,28 @@ class BufferPool:
     @property
     def total_size(self) -> int: 
         return self.pool_size * self.buffer_size
+
+class BufferValidator: 
+    def __init__(self, pool: BufferPool): 
+        self.pool = pool
+
+    def fill_test_buffers(self):
+        print("Filling test buffers with deterministic data...")
+        for pool_idx in range(0, len(self.pool.pool), 100):
+            buf = pool.pool[pool_idx]
+            for buf_idx in range(buf.nbytes):
+                buf[buf_idx] = buf_idx % 256
+            print(f"Filled buffer {pool_idx}")
     
+    def validate_test_buffers(self):
+        print("Validating test buffers...")
+        for pool_idx in range(0, len(self.pool.pool), 100):
+            buf = pool.pool[pool_idx]
+            for buf_idx in range(buf.nbytes):
+                if buf[buf_idx] != buf_idx % 256:
+                    raise ValueError(f"Buffer {pool_idx} is corrupt at index {buf_idx}")
+            print(f"Buffer {pool_idx} is valid")
+
 def benchmark_write(client: RedisClient, pool: BufferPool):
     """
     write all of the buffers in the pool to the server
@@ -310,9 +331,14 @@ if __name__ == "__main__":
     parser.add_argument("--pool-size", type=int, default=1024)
     parser.add_argument("--buffer-size", type=int, default=4194304) # 4 MB
     parser.add_argument("--num-threads", type=int, required=False)
+    parser.add_argument("--validate", action="store_true")
     args = parser.parse_args()
     pool = BufferPool(pool_size=args.pool_size, buffer_size=args.buffer_size)
 
+    validator = BufferValidator(pool) if args.validate else None
+
+    if validator:
+        validator.fill_test_buffers()
 
     # single threaded
     if args.num_threads is None:
@@ -326,4 +352,7 @@ if __name__ == "__main__":
         print(f"Running multi threaded benchmark with {args.num_threads} threads")
         client = MultiThreadedRedisClient(host="localhost", port=6379, buffer_size=args.buffer_size, num_threads=args.num_threads)
         benchmark_write_concurrent(client, pool)
-        benchmark_read_concurrent(client, pool)    
+        benchmark_read_concurrent(client, pool)
+
+    if validator:
+        validator.validate_test_buffers()

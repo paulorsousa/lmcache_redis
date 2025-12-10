@@ -254,23 +254,25 @@ class BufferPool:
         return self.pool_size * self.buffer_size
 
 class BufferValidator: 
-    def __init__(self, pool: BufferPool): 
-        self.pool = pool
+    def __init__(self, read_pool: BufferPool, write_pool: BufferPool): 
+        self.read_pool = read_pool
+        self.write_pool = write_pool
 
-    def fill_test_buffers(self):
+    def fill_write_test_buffers(self):
         print("Filling test buffers with deterministic data...")
-        for pool_idx in range(0, len(self.pool.pool), 100):
-            buf = pool.pool[pool_idx]
+        for pool_idx in range(0, len(self.write_pool.pool), 100):
+            buf = self.write_pool.pool[pool_idx]
             for buf_idx in range(buf.nbytes):
                 buf[buf_idx] = buf_idx % 256
             print(f"Filled buffer {pool_idx}")
     
-    def validate_test_buffers(self):
+    def validate_read_test_buffers(self):
         print("Validating test buffers...")
-        for pool_idx in range(0, len(self.pool.pool), 100):
-            buf = pool.pool[pool_idx]
-            for buf_idx in range(buf.nbytes):
-                if buf[buf_idx] != buf_idx % 256:
+        for pool_idx in range(0, len(self.read_pool.pool), 100):
+            read_buf = self.read_pool.pool[pool_idx]
+            write_buf = self.write_pool.pool[pool_idx]
+            for buf_idx in range(read_buf.nbytes):
+                if read_buf[buf_idx] != write_buf[buf_idx]:
                     raise ValueError(f"Buffer {pool_idx} is corrupt at index {buf_idx}")
             print(f"Buffer {pool_idx} is valid")
 
@@ -333,26 +335,27 @@ if __name__ == "__main__":
     parser.add_argument("--num-threads", type=int, required=False)
     parser.add_argument("--validate", action="store_true")
     args = parser.parse_args()
-    pool = BufferPool(pool_size=args.pool_size, buffer_size=args.buffer_size)
+    read_pool = BufferPool(pool_size=args.pool_size, buffer_size=args.buffer_size)
+    write_pool = BufferPool(pool_size=args.pool_size, buffer_size=args.buffer_size)
 
-    validator = BufferValidator(pool) if args.validate else None
+    validator = BufferValidator(read_pool, write_pool) if args.validate else None
 
     if validator:
-        validator.fill_test_buffers()
+        validator.fill_write_test_buffers()
 
     # single threaded
     if args.num_threads is None:
         print("Running single threaded benchmark")
         client = RedisClient(host="localhost", port=6379, buffer_size=args.buffer_size)
-        benchmark_write(client, pool)
-        benchmark_read(client, pool)
+        benchmark_write(client, write_pool)
+        benchmark_read(client, read_pool)
 
     # multi threaded codepath
     else:
         print(f"Running multi threaded benchmark with {args.num_threads} threads")
         client = MultiThreadedRedisClient(host="localhost", port=6379, buffer_size=args.buffer_size, num_threads=args.num_threads)
-        benchmark_write_concurrent(client, pool)
-        benchmark_read_concurrent(client, pool)
+        benchmark_write_concurrent(client, write_pool)
+        benchmark_read_concurrent(client, read_pool)
 
     if validator:
-        validator.validate_test_buffers()
+        validator.validate_read_test_buffers()
